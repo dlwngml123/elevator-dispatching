@@ -1,9 +1,9 @@
 # Elevator Dispatching: Exhaustive Search vs. Greedy-based Dispatching
 
-**Team B2 · DCCS309 Algorithms · Korea University · November 2026**
+**Team B2, DCCS309 Algorithms, Korea University, November 2026**
 
 > **▶ Presentation video:** **[Watch on YouTube](https://www.youtube.com/watch?v=2ujhzcLB1ms)**
-> **Slides:** `Algorithms_B2_Elevator Dispatching` (final presentation) · **Final data:** [`results/final_30seeds/`](results/final_30seeds/)
+> **Slides:** `Algorithms_B2_Elevator Dispatching` (final presentation), **Final data:** [`results/final_30seeds/`](results/final_30seeds/)
 
 In a building with several elevators, the controller makes the same decision every few seconds: *a new passenger just pressed a button. Which car should take them?* This repository compares four answers to that question. All four are scored by one simulator, and we measure what each one costs in waiting time and in computation time.
 
@@ -59,7 +59,7 @@ In **destination control**, passengers enter their destination floor *before* bo
 | **Output** | `assignment[i]`, the elevator that serves request `i` |
 | **Main metric** | Average waiting time, where *wait = boarding time − request time* |
 | **Secondary metrics** | Maximum waiting time (fairness) and computation time |
-| **Defaults** | 20 floors · 3 cars · 2 s per floor · 5 s per stop · no capacity limit · no reassignment |
+| **Defaults** | 20 floors, 3 cars, 2 s per floor, 5 s per stop, no capacity limit, no reassignment |
 
 Cars follow **collective control** rules:
 
@@ -94,16 +94,16 @@ def algorithm(config, elevators, requests) -> list[int]:   # assignment[i] = car
 
 | Algorithm | File | Information | Decision rule | Time complexity |
 |---|---|---|---|---|
-| Nearest-Car | [`nearest_car.py`](algorithms/nearest_car.py) | Online | Send the closest car | `N·M` distance comparisons + one incremental simulator pass |
-| EWT Greedy | [`ewt_greedy.py`](algorithms/ewt_greedy.py) | Online | Simulate every car for the new request and keep the best | `N·M` simulations; `O(N²·M)` under the simplified simulation-cost assumption below |
+| Nearest-Car | [`nearest_car.py`](algorithms/nearest_car.py) | Online | Send the closest car | `N×M` distance comparisons + one incremental simulator pass |
+| EWT Greedy | [`ewt_greedy.py`](algorithms/ewt_greedy.py) | Online | Simulate every car for the new request and keep the best | `N×M` simulations; `O(N²M)` under the simplified simulation-cost assumption below |
 | Local Search | [`local_search.py`](algorithms/local_search.py) | Offline | Improve the EWT answer with single-request moves | EWT initialization + repeated single-request evaluations, at most 50 passes |
 | Exhaustive | [`exhaustive.py`](algorithms/exhaustive.py) | Offline | Simulate all `M^N` assignments | `M^N` simulations |
 
 *Online* means the algorithm sees only the requests received so far. *Offline* means it sees the full request list, including the future.
 
-**Complexity convention (presentation slides 8–10):** Nearest-Car performs `O(N·M)` distance-comparison work while advancing one simulator incrementally to successive request times. That comparison count does not include simulator execution cost. For EWT, treating one simulation of up to `N` requests as `O(N)` gives the simplified `O(N²·M)` estimate used in the presentation. Actual tick-simulator cost also depends on the simulated time horizon and state processing.
+**Complexity convention (presentation slides 8–10):** Nearest-Car performs `O(NM)` distance-comparison work while advancing one simulator incrementally to successive request times. That comparison count does not include simulator execution cost. For EWT, treating one simulation of up to `N` requests as `O(N)` gives the simplified `O(N²M)` estimate used in the presentation. Actual tick-simulator cost also depends on the simulated time horizon and state processing.
 
-For a fixed assignment, changing one request's car defines `N·(M−1)` neighbors. Local Search accepts improvements immediately, so its current assignment can change during a pass. That static neighborhood size is therefore not an exact count of simulations performed in a pass; the implementation evaluates at most `N·M` trial assignments per pass, in addition to initialization.
+For a fixed assignment, changing one request's car defines `N(M−1)` neighbors. Local Search accepts improvements immediately, so its current assignment can change during a pass. That static neighborhood size is therefore not an exact count of simulations performed in a pass; the implementation evaluates at most `N×M` trial assignments per pass, in addition to initialization.
 
 ### 4.1 Nearest-Car: the traditional baseline
 
@@ -148,7 +148,7 @@ Exhaustive search enumerates all `M^N` assignments, simulates each one, and keep
 
 | Item | Setting |
 |---|---|
-| Building | 20 floors · 3 cars starting at floors 1, 10, 20 · 2 s per floor · 5 s per stop · no capacity limit |
+| Building | 20 floors, 3 cars starting at floors 1, 10, 20, 2 s per floor, 5 s per stop, no capacity limit |
 | Request counts | N = 2, 4, 6, 8, 10, 20, 30, 50 |
 | Arrivals | Inter-arrival time drawn uniformly from 0–10 s (integers) |
 | Scenarios | **normal**: origin and destination drawn uniformly. **peak**: each request is lobby → upper floor with 80 % probability, otherwise drawn as in normal |
@@ -156,7 +156,7 @@ Exhaustive search enumerates all `M^N` assignments, simulates each one, and keep
 | Exhaustive | Exact for N ≤ 10 (59,049 candidates). Skipped for N ≥ 20 by a candidate limit set in advance, not by a timeout |
 | Timing | The assignment function only, including its internal simulations. Final scoring and I/O are excluded |
 | Simulator | One shared 1-second-tick simulator for every algorithm |
-| Machine | Apple M3 · 16 GiB · Python 3.12.4 · matplotlib 3.10.3 · run on 2026-11-04 |
+| Machine | Apple M3, 16 GiB, Python 3.12.4, matplotlib 3.10.3, run on 2026-11-04 |
 | Verification | 42 unit tests passing (27 A/B + 15 C). All 1,740 valid assignments re-scored, and all 480 inputs regenerated from their seeds and matched ([`verification.json`](results/final_30seeds/verification.json)) |
 
 **Why N ≤ 10 for the exact method?** A pilot run on one seed measured **0.41 s** at N = 8, **4.5 s** at N = 10 and **47 s** at N = 12. Running all 60 N = 12 inputs would cost close to an hour, so we fixed the exact range at N ≤ 10 *before* the main run ([`pilot.csv`](results/final_30seeds/pilot.csv)).
@@ -216,12 +216,12 @@ The peak scenario has a larger gap for Nearest-Car than normal traffic. Each pea
 | Local Search | 3.66 ms | 83.1 ms |
 | Exhaustive | **4,437 ms** | skipped |
 
-Zoomed views of the small-N runtimes: [normal](results/final_30seeds/plots/normal_runtime_small.png) · [peak](results/final_30seeds/plots/peak_runtime_small.png). Max-wait plots: [normal](results/final_30seeds/plots/normal_max_wait.png) · [peak](results/final_30seeds/plots/peak_max_wait.png).
+Zoomed views of the small-N runtimes: [normal](results/final_30seeds/plots/normal_runtime_small.png), [peak](results/final_30seeds/plots/peak_runtime_small.png). Max-wait plots: [normal](results/final_30seeds/plots/normal_max_wait.png), [peak](results/final_30seeds/plots/peak_max_wait.png).
 
 **The measurements match the complexity analysis:**
 
 - **Exhaustive:** going from N = 8 to N = 10 multiplies the runtime by **10.7×** (0.413 → 4.437 s). The candidate count grows by 3² = 9×, and each simulation is slightly longer because it handles two more requests. Exponential growth shows up as a straight line on the log plot.
-- **EWT:** going from N = 10 to N = 50 is 5× the requests and **12×** the time (1.70 → 20.5 ms). That falls between linear (5×) and quadratic (25×), which is consistent with `N·M` simulations whose cost grows with the input length.
+- **EWT:** going from N = 10 to N = 50 is 5× the requests and **12×** the time (1.70 → 20.5 ms). That falls between linear (5×) and quadratic (25×), which is consistent with `N×M` simulations whose cost grows with the input length.
 - **Speed ratio:** at N = 10, Exhaustive takes **2,604×** (normal) and **3,210×** (peak) as long as EWT.
 
 ## 7. Trade-offs and Discussion
@@ -235,7 +235,7 @@ Take the waiting time that Nearest-Car leaves over the optimum as 100 %. This is
 | Normal | 24.66 − 11.74 = 12.92 | (24.66 − 15.44) / 12.92 = **71 %** | (24.66 − 14.01) / 12.92 = **82 %** |
 | Peak | 28.35 − 8.02 = 20.33 | (28.35 − 11.74) / 20.33 = **82 %** | (28.35 − 10.68) / 20.33 = **87 %** |
 
-**Interpretation within this comparison:** at N = 10, EWT's `N·M` simulations recover most of the difference between Nearest-Car and the exact assignment baseline. The two offline methods recover more, using the full request list; Exhaustive additionally evaluates every assignment. This is an observed trade-off among our four methods, not proof that further improvement requires future information or exponential time. Other online heuristics or limited-search methods could improve on EWT and would need a separate comparison.
+**Interpretation within this comparison:** at N = 10, EWT's `N×M` simulations recover most of the difference between Nearest-Car and the exact assignment baseline. The two offline methods recover more, using the full request list; Exhaustive additionally evaluates every assignment. This is an observed trade-off among our four methods, not proof that further improvement requires future information or exponential time. Other online heuristics or limited-search methods could improve on EWT and would need a separate comparison.
 
 The recovery percentages above use differences between scenario means. They are an additional analysis of the same final CSV, not the mean per-input optimality gaps reported in Section 6.1 and presentation slide 15. The industry connection on slide 18 is narrower: both our EWT and Mitsubishi DOAS use predicted waiting time to inform dispatch decisions.
 
