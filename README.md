@@ -9,7 +9,7 @@ In a building with several elevators, the controller makes the same decision eve
 
 **TL;DR**
 
-- **Exhaustive search** finds the true optimum, but it simulates all `3^N` assignments. At N = 10 that takes **4.44 s per input**, and each additional request makes it about 3× slower.
+- **Exhaustive search** finds the exact optimum over assignments under our fixed simulator rules, but it simulates all `3^N` assignments. At N = 10 that takes **4.44 s per input**, and each additional request triples the number of candidates.
 - **EWT Greedy** is online: it only sees requests that have already arrived. At N = 10 it runs in **1.70 ms**, about **2,600× faster**, and it closes **71 %** (normal traffic) to **82 %** (peak traffic) of the waiting-time gap between Nearest-Car and the optimum.
 - **Local Search** starts from the EWT answer and improves it. Across all 480 inputs it **never did worse than EWT on average waiting time**. Its *maximum* waiting time can be higher: at peak traffic with N = 50 it was 54.8 s, against 48.97 s for EWT.
 - **Nearest-Car** is the textbook rule. It is the fastest, but it leaves the most waiting on the table: **+115 %** (normal) and **+279 %** (peak) above the optimum at N = 10.
@@ -39,15 +39,15 @@ Elevators are the most heavily used form of transport most people never think ab
 
 | Figure | Source |
 |---|---|
-| Otis elevators move about **2.5 billion people per day**. | Otis Worldwide, official website |
-| Schindler elevators and escalators move **more than 2 billion people per day**. | Schindler Group, *Annual Report 2024* |
+| Otis reports moving about **2.5 billion people per day**. | [Otis Worldwide, official company page](https://www.otis.com/en/company/) |
+| Schindler reports that its elevators, escalators and moving walks transport **more than 2 billion people per day**. | [Schindler Group, *Annual Report 2024*, Group Review, p. 8](https://group.schindler.com/content/dam/website/group/docs/investors/2024/2024-schindler-fy-group-review-en.pdf/_jcr_content/renditions/original./2024-schindler-fy-group-review-en.pdf#page=10) |
 
 The morning up-peak, when everyone arrives in the lobby at once, is the classic stress case for an elevator system. Waiting time has long been treated as the core service metric for elevator group control (Siikonen, 1997).
 
-Modern buildings increasingly use **destination control**: passengers enter their destination floor *before* boarding, and the controller assigns them a specific car. Examples include Otis Compass 360, Schindler PORT, KONE Destination, Mitsubishi DOAS and Hyundai H.SOLUTION. This is the setting we model. Destination control has two consequences for us:
+In **destination control**, passengers enter their destination floor *before* boarding, and the controller assigns them a specific car. Examples include Otis Compass 360, Schindler PORT, KONE Destination, Mitsubishi DOAS and Hyundai H.SOLUTION (official sources in [Section 12](#12-references)). Our simplified model uses destination information and makes two explicit assumptions:
 
 - When a call arrives, both its origin and its destination are known.
-- Once a car is assigned, the assignment is final, because the passenger has already been told which car to take.
+- Once a car is assigned, the assignment is final in our experiment. This models a passenger being told which car to take; it is a study assumption, not a claim that every destination-control product forbids reassignment.
 
 ## 2. Problem Definition
 
@@ -79,8 +79,8 @@ The rules above leave some edge cases undefined. The team agreed on nine additio
   |---|---:|---:|---:|---:|
   | 3^N | 81 | 59,049 | 4,782,969 | 3,486,784,401 |
 
-- **The problem is NP-hard.** Optimal car-call allocation in elevator group control is NP-hard (Bolat et al., 2013).
-- **Decisions must be made right away.** Calls arrive in real time and need an answer within a fraction of a second (Sorsa, 2019). The controller cannot wait to see future requests.
+- **Related allocation problems are computationally hard.** Bolat et al. (2013) discuss NP-hard car-call allocation in elevator group control. This motivates our comparison, but we do not prove that our particular simplified simulator model is NP-hard. An exponential enumeration algorithm alone is not such a proof.
+- **Online decisions need a short response time.** Real-time dispatching research considers the time available for choosing a car (Sorsa, 2019). Our online methods commit when each request arrives, using only the requests received so far.
 
 These three properties frame the whole project. An exact method gives us a reference line, and the practical question is how close a fast, online method can get to it.
 
@@ -94,12 +94,16 @@ def algorithm(config, elevators, requests) -> list[int]:   # assignment[i] = car
 
 | Algorithm | File | Information | Decision rule | Time complexity |
 |---|---|---|---|---|
-| Nearest-Car | [`nearest_car.py`](algorithms/nearest_car.py) | Online | Send the closest car | `O(T + N·M)`: one simulator pass |
-| EWT Greedy | [`ewt_greedy.py`](algorithms/ewt_greedy.py) | Online | Simulate every car for the new request and keep the best | `N·M` simulations ≈ `O(N²·M)` |
-| Local Search | [`local_search.py`](algorithms/local_search.py) | Offline | Improve the EWT answer with single-request moves | EWT + `N·(M−1)` simulations per pass |
+| Nearest-Car | [`nearest_car.py`](algorithms/nearest_car.py) | Online | Send the closest car | `N·M` distance comparisons + one incremental simulator pass |
+| EWT Greedy | [`ewt_greedy.py`](algorithms/ewt_greedy.py) | Online | Simulate every car for the new request and keep the best | `N·M` simulations; `O(N²·M)` under the simplified simulation-cost assumption below |
+| Local Search | [`local_search.py`](algorithms/local_search.py) | Offline | Improve the EWT answer with single-request moves | EWT initialization + repeated single-request evaluations, at most 50 passes |
 | Exhaustive | [`exhaustive.py`](algorithms/exhaustive.py) | Offline | Simulate all `M^N` assignments | `M^N` simulations |
 
 *Online* means the algorithm sees only the requests received so far. *Offline* means it sees the full request list, including the future.
+
+**Complexity convention (presentation slides 8–10):** Nearest-Car performs `O(N·M)` distance-comparison work while advancing one simulator incrementally to successive request times. That comparison count does not include simulator execution cost. For EWT, treating one simulation of up to `N` requests as `O(N)` gives the simplified `O(N²·M)` estimate used in the presentation. Actual tick-simulator cost also depends on the simulated time horizon and state processing.
+
+For a fixed assignment, changing one request's car defines `N·(M−1)` neighbors. Local Search accepts improvements immediately, so its current assignment can change during a pass. That static neighborhood size is therefore not an exact count of simulations performed in a pass; the implementation evaluates at most `N·M` trial assignments per pass, in addition to initialization.
 
 ### 4.1 Nearest-Car: the traditional baseline
 
@@ -121,7 +125,7 @@ Here is an example from the slides, with cars at floors 5 and 15:
 | P0: `t = 0`, floor 5 → 20 | E0 boards P0 and is busy until floor 20 | same |
 | P1: `t = 1`, floor 6 → 1 | **E0**, 1 floor away → P1 waits **67 s** | **E1**, 9 floors away but free → P1 waits **18 s** |
 
-The simulator sees what distance hides. EWT never looks at future requests, so it could run in a real controller. Industrial controllers work the same way: Mitsubishi DOAS allocates calls by predicted waiting and travel time.
+The simulator sees what distance hides. EWT uses only information available at request time and ran quickly in our test environment. As the presentation distinguishes, [Mitsubishi DOAS](https://mitsubishielevator.com/products/elevators/machine-room-less) also uses predicted waiting and travel time to inform car allocation. The shared idea is predicted service, not an identical algorithm: the product description also considers current car occupancy and energy consumption. We have not validated our implementation for deployment in a real building.
 
 ### 4.3 Local Search: fix greedy's regrets
 
@@ -167,7 +171,7 @@ All numbers are means over 30 seeds. Figures show the mean ± sample SD. Source:
 |---|---|
 | ![normal avg wait](results/final_30seeds/plots/normal_avg_wait.png) | ![peak avg wait](results/final_30seeds/plots/peak_avg_wait.png) |
 
-**N = 10, the largest input where the optimum is known:**
+**N = 10, the largest input in the main comparison where the optimum is known:**
 
 | Algorithm | Normal: avg wait (s) | Normal: gap | Peak: avg wait (s) | Peak: gap |
 |---|---:|---:|---:|---:|
@@ -188,7 +192,7 @@ The gap is the mean of per-input `(avg − optimum) / optimum`. Because it is a 
 
 What the graphs show:
 
-1. **The ordering holds at every N:** Nearest-Car ≫ EWT ≥ Local Search ≥ Exhaustive. The one tie is EWT and Local Search at peak, N = 2. The ranking we can verify against the optimum (N ≤ 10) holds unchanged up to N = 50.
+1. **Compare only the algorithms run at each size.** For N = 2, 4, 6, 8 and 10, the scenario means satisfy Nearest-Car > EWT ≥ Local Search ≥ Exhaustive in average waiting time. For N = 20, 30 and 50, Exhaustive was skipped; among the three measured methods, Local Search has the lowest mean, followed by EWT and Nearest-Car. EWT and Local Search have equal scenario means at peak, N = 2. These are rankings of means over seeds, not a claim that every input has the same ordering.
 2. **Nearest-Car degrades the fastest.** Its average wait roughly doubles from N = 10 to N = 50 (24.7 → 49.0 s, normal). EWT grows by about 67 % over the same range (15.4 → 25.8 s).
 
 ### 6.2 Optimality gap
@@ -197,7 +201,7 @@ What the graphs show:
 |---|---|
 | ![normal gap](results/final_30seeds/plots/normal_optimality_gap.png) | ![peak gap](results/final_30seeds/plots/peak_optimality_gap.png) |
 
-Peak traffic hurts Nearest-Car the most. When 80 % of requests start at the lobby, the nearest car is usually the one already busy carrying people upward. Its gap peaks above 400 % at N = 6. EWT models each car's planned stops and stays between 44 % and 68 % for N = 4–10.
+The peak scenario has a larger gap for Nearest-Car than normal traffic. Each peak request has an 80 % probability of being generated from the lobby to an upper floor; the realized proportion varies by input. Distance alone can favor a nearby car even when its direction and existing stops delay pickup, as the slide 9 example illustrates. Nearest-Car's peak gap exceeds 400 % at N = 6, while EWT stays between 44 % and 68 % for N = 4–10. These results do not isolate the separate effects of lobby concentration, shared stops and unlimited capacity.
 
 ### 6.3 Computation time
 
@@ -231,7 +235,9 @@ Take the waiting time that Nearest-Car leaves over the optimum as 100 %. This is
 | Normal | 24.66 − 11.74 = 12.92 | (24.66 − 15.44) / 12.92 = **71 %** | (24.66 − 14.01) / 12.92 = **82 %** |
 | Peak | 28.35 − 8.02 = 20.33 | (28.35 − 11.74) / 20.33 = **82 %** | (28.35 − 10.68) / 20.33 = **87 %** |
 
-**Deduction:** `N·M` simulations buy most of the achievable improvement. The remaining 18–29 % costs either exponential time (Exhaustive) or knowledge of the future (Local Search and Exhaustive). A real controller cannot have either one. That is why EWT-style predicted-waiting-time dispatch is the practical choice, and it is also what products such as Mitsubishi DOAS describe.
+**Interpretation within this comparison:** at N = 10, EWT's `N·M` simulations recover most of the difference between Nearest-Car and the exact assignment baseline. The two offline methods recover more, using the full request list; Exhaustive additionally evaluates every assignment. This is an observed trade-off among our four methods, not proof that further improvement requires future information or exponential time. Other online heuristics or limited-search methods could improve on EWT and would need a separate comparison.
+
+The recovery percentages above use differences between scenario means. They are an additional analysis of the same final CSV, not the mean per-input optimality gaps reported in Section 6.1 and presentation slide 15. The industry connection on slide 18 is narrower: both our EWT and Mitsubishi DOAS use predicted waiting time to inform dispatch decisions.
 
 ### 7.2 Online vs. offline is a difference in information
 
@@ -243,18 +249,18 @@ Local Search minimizes *total* wait. Moving one passenger can help several other
 
 ### 7.4 Summary
 
-| | Wait quality | Speed | Needs future | Deployable? |
+| | Wait quality at N = 10 | Measured speed | Needs future | Role in this study |
 |---|---|---|---|---|
-| Nearest-Car | ✗ worst (+115–279 % gap) | ✓✓ fastest | No | Yes, but blind to workload |
-| **EWT Greedy** | ✓ 71–82 % of the improvement | ✓ milliseconds | No | **Yes: best balance** |
-| Local Search | ✓✓ 82–87 % of the improvement | ✓ milliseconds | Yes | No, but shows what hindsight is worth |
-| Exhaustive | ✓✓✓ optimal | ✗ seconds, ×3 per request | Yes | No: reference line only |
+| Nearest-Car | Largest mean gap (+115–279 %) | Fastest | No | Online distance baseline |
+| **EWT Greedy** | Recovers 71–82 % of the room to optimum | Milliseconds in our runs | No | Online predicted-wait baseline; real-building deployment not evaluated |
+| Local Search | Recovers 82–87 % of the room to optimum | Milliseconds in our runs | Yes | Offline improvement benchmark |
+| Exhaustive | Exact optimum under our fixed rules | Seconds at N = 10; candidates triple per added request | Yes | Offline exact benchmark, measured through N = 10 in the main comparison |
 
 ## 8. Limitations and Future Work
 
 **Limitations of this study:**
 
-- The model has 3 cars, 20 floors, integer seconds, no capacity limit, no door or boarding time, and destinations known at call time.
+- The model has 3 cars, 20 floors, integer seconds, no capacity limit and destinations known at call time. Each stop takes a fixed 5 s; extra time per boarding or alighting passenger is 0 s. Door motion and passenger-dependent transfer times are not modeled separately.
 - The workloads are synthetic. The 80 % peak probability and the 0–10 s inter-arrival range are experimental assumptions, not industry statistics.
 - Optimality means optimal over *assignments under fixed operating rules*. We do not optimize the car routing rules themselves.
 - Each input was timed once on a laptop with other applications running. Standard deviations measure variation across seeds, not repeated-timing error.
@@ -262,7 +268,7 @@ Local Search minimizes *total* wait. Moving one passenger can help several other
 **Directions with more time:**
 
 1. **Hall-button mode.** Hide destinations until boarding and measure how much EWT loses.
-2. **Realistic load.** Add capacity limits, door times and boarding times.
+2. **Realistic load.** Compare capacity-limited runs and extend the fixed 5 s stop model with explicit door and passenger-dependent boarding/alighting times. The simulator's capacity and extra-transfer-time options were not enabled in the final comparison.
 3. **Energy objective.** Add a second goal next to waiting time; the industry is moving this way (Siikonen, 2024).
 4. **Larger buildings.** Use more floors and multiple cars per shaft.
 5. **Branch and Bound.** Push the exact method beyond N ≈ 10 with pruning. The assignment formulation of Ruokokoski et al. (2016) is a natural starting point.
@@ -381,8 +387,10 @@ The team agreed on these rules on 10/30, on top of the five collective-control r
 
 **Industry**
 
-- Otis Worldwide. Official website (about 2.5 billion people moved per day). Otis Compass 360 destination management (product document).
-- Schindler Group (2024). *Annual Report 2024* (more than 2 billion people per day). Schindler PORT destination control (brochure).
-- KONE. KONE Destination (product page).
-- Mitsubishi Electric. AI-2200C control system with destination dispatch (DOAS catalog).
-- Hyundai Elevator. H.SOLUTION (catalog).
+- Otis Worldwide. [Official company page](https://www.otis.com/en/company/) (company-reported figure: about 2.5 billion people moved per day). [Compass 360 destination management](https://www.otis.com/documents/d/otis-2/compass-360) (product document).
+- Schindler Group (2024). [*Annual Report 2024*, Group Review](https://group.schindler.com/content/dam/website/group/docs/investors/2024/2024-schindler-fy-group-review-en.pdf/_jcr_content/renditions/original./2024-schindler-fy-group-review-en.pdf) (p. 8: more than 2 billion people per day, including elevators, escalators and moving walks). [Schindler PORT destination control](https://www.schindler.com/content/dam/website/us/docs/port/schindler-port-brochure.pdf/_jcr_content/renditions/original./schindler-port-brochure.pdf) (brochure).
+- KONE. [KONE Destination](https://www.kone.com/en-us/advanced-people-flow-solutions/kone-destination.html) (official product page).
+- Mitsubishi Electric. [AI-2200C control system with destination dispatch](https://mitsubishielevator.com/uploads/files/pdf/elevators/2200c_Brochure.pdf) (DOAS catalog). [Official DOAS product description](https://mitsubishielevator.com/products/elevators/machine-room-less) (predicted waiting/travel time, occupancy and energy).
+- Hyundai Elevator. [H.SOLUTION catalog](https://www.hyundaielevator.co.kr/upload/catalog/H-SOLUTION%28E%29_web.pdf) (official brochure; also listed in the [official catalog downloads](https://www.hyundaielevator.com/en/customer/download/catalog)).
+
+**AI assistance:** ChatGPT/Codex assisted with Part C implementation, documentation and presentation drafting/review. Algorithm descriptions and numerical claims are checked against the repository code, tests and committed experiment data; industry claims cite the original publications or official manufacturer documents rather than AI-generated text.
