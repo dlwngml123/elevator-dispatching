@@ -1,142 +1,388 @@
 # Elevator Dispatching: Exhaustive Search vs. Greedy-based Dispatching
 
-팀 B2 알고리즘 프로젝트. 집합 제어(Collective Control) 규칙으로 움직이는 엘리베이터 여러 대에
-시간에 따라 들어오는 요청을 배정하고, 평균 대기시간과 계산 시간의 trade-off를 측정한다.
+**Team B2 · DCCS309 Algorithms · Korea University · November 2026**
 
-## 구조와 담당
+> **▶ Presentation video:** **[Watch on YouTube](https://www.youtube.com/watch?v=2ujhzcLB1ms)**
+> **Slides:** `Algorithms_B2_Elevator Dispatching` (final presentation) · **Final data:** [`results/final_30seeds/`](results/final_30seeds/)
+
+In a building with several elevators, the controller makes the same decision every few seconds: *a new passenger just pressed a button. Which car should take them?* This repository compares four answers to that question. All four are scored by one simulator, and we measure what each one costs in waiting time and in computation time.
+
+**TL;DR**
+
+- **Exhaustive search** finds the true optimum, but it simulates all `3^N` assignments. At N = 10 that takes **4.44 s per input**, and each additional request makes it about 3× slower.
+- **EWT Greedy** is online: it only sees requests that have already arrived. At N = 10 it runs in **1.70 ms**, about **2,600× faster**, and it closes **71 %** (normal traffic) to **82 %** (peak traffic) of the waiting-time gap between Nearest-Car and the optimum.
+- **Local Search** starts from the EWT answer and improves it. Across all 480 inputs it **never did worse than EWT on average waiting time**. Its *maximum* waiting time can be higher: at peak traffic with N = 50 it was 54.8 s, against 48.97 s for EWT.
+- **Nearest-Car** is the textbook rule. It is the fastest, but it leaves the most waiting on the table: **+115 %** (normal) and **+279 %** (peak) above the optimum at N = 10.
+
+---
+
+## Table of Contents
+
+1. [Why This Problem Matters](#1-why-this-problem-matters)
+2. [Problem Definition](#2-problem-definition)
+3. [Why It Is Hard](#3-why-it-is-hard)
+4. [Solutions](#4-solutions)
+5. [Experimental Setup](#5-experimental-setup)
+6. [Results](#6-results)
+7. [Trade-offs and Discussion](#7-trade-offs-and-discussion)
+8. [Limitations and Future Work](#8-limitations-and-future-work)
+9. [Repository Structure](#9-repository-structure)
+10. [Reproducing the Results](#10-reproducing-the-results)
+11. [Simulator Reference](#11-simulator-reference)
+12. [References](#12-references)
+
+---
+
+## 1. Why This Problem Matters
+
+Elevators are the most heavily used form of transport most people never think about.
+
+| Figure | Source |
+|---|---|
+| Otis elevators move about **2.5 billion people per day**. | Otis Worldwide, official website |
+| Schindler elevators and escalators move **more than 2 billion people per day**. | Schindler Group, *Annual Report 2024* |
+
+The morning up-peak, when everyone arrives in the lobby at once, is the classic stress case for an elevator system. Waiting time has long been treated as the core service metric for elevator group control (Siikonen, 1997).
+
+Modern buildings increasingly use **destination control**: passengers enter their destination floor *before* boarding, and the controller assigns them a specific car. Examples include Otis Compass 360, Schindler PORT, KONE Destination, Mitsubishi DOAS and Hyundai H.SOLUTION. This is the setting we model. Destination control has two consequences for us:
+
+- When a call arrives, both its origin and its destination are known.
+- Once a car is assigned, the assignment is final, because the passenger has already been told which car to take.
+
+## 2. Problem Definition
+
+> Given **M** elevators and a sequence of **N** requests arriving over time, assign each request to exactly one elevator so that the **average waiting time** is minimized.
+
+| | Description |
+|---|---|
+| **Input** | Building (floors, number of cars `M`, start floors) and requests `(time, origin, destination)` sorted by arrival |
+| **Output** | `assignment[i]`, the elevator that serves request `i` |
+| **Main metric** | Average waiting time, where *wait = boarding time − request time* |
+| **Secondary metrics** | Maximum waiting time (fairness) and computation time |
+| **Defaults** | 20 floors · 3 cars · 2 s per floor · 5 s per stop · no capacity limit · no reassignment |
+
+Cars follow **collective control** rules:
+
+1. A moving car keeps its direction and serves the stops ahead of it in order.
+2. A passenger boards only if the car is going their way.
+3. A car turns around only when nothing is left ahead.
+4. A car with no work goes idle, then starts toward new work.
+5. A passenger boards only at or after their request time.
+
+The rules above leave some edge cases undefined. The team agreed on nine additional rules, C1–C9; [Section 11](#operating-rules) lists them. **Every rule is covered by a hand-calculated unit test**, so all four algorithms are scored by the same verified referee.
+
+## 3. Why It Is Hard
+
+- **The search space is exponential.** With `M` cars and `N` requests there are `M^N` possible assignments, and each one has to be *simulated* to get its waiting time. Waits interact: one extra stop delays everyone already on the car.
+
+  | N | 4 | 10 | 14 | 20 |
+  |---|---:|---:|---:|---:|
+  | 3^N | 81 | 59,049 | 4,782,969 | 3,486,784,401 |
+
+- **The problem is NP-hard.** Optimal car-call allocation in elevator group control is NP-hard (Bolat et al., 2013).
+- **Decisions must be made right away.** Calls arrive in real time and need an answer within a fraction of a second (Sorsa, 2019). The controller cannot wait to see future requests.
+
+These three properties frame the whole project. An exact method gives us a reference line, and the practical question is how close a fast, online method can get to it.
+
+## 4. Solutions
+
+All four algorithms share one signature:
+
+```python
+def algorithm(config, elevators, requests) -> list[int]:   # assignment[i] = car id for request i
+```
+
+| Algorithm | File | Information | Decision rule | Time complexity |
+|---|---|---|---|---|
+| Nearest-Car | [`nearest_car.py`](algorithms/nearest_car.py) | Online | Send the closest car | `O(T + N·M)`: one simulator pass |
+| EWT Greedy | [`ewt_greedy.py`](algorithms/ewt_greedy.py) | Online | Simulate every car for the new request and keep the best | `N·M` simulations ≈ `O(N²·M)` |
+| Local Search | [`local_search.py`](algorithms/local_search.py) | Offline | Improve the EWT answer with single-request moves | EWT + `N·(M−1)` simulations per pass |
+| Exhaustive | [`exhaustive.py`](algorithms/exhaustive.py) | Offline | Simulate all `M^N` assignments | `M^N` simulations |
+
+*Online* means the algorithm sees only the requests received so far. *Offline* means it sees the full request list, including the future.
+
+### 4.1 Nearest-Car: the traditional baseline
+
+Nearest-Car runs as follows:
+
+1. When a call arrives, ask the simulator where each car is. A moving car counts as being at the last floor it left.
+2. Send the car with the smallest `|car floor − call floor|`. Ties go to the lower id.
+
+**Blind spot:** distance says nothing about *direction* or *workload*. A car one floor away that is heading up to floor 20 with passengers will look ideal, even though it may take a minute to come back.
+
+### 4.2 EWT Greedy: simulate before you decide
+
+EWT stands for Estimated Waiting Time. When a new request arrives, the algorithm tries each car `k = 0 … M−1`. For each candidate it simulates *the requests seen so far plus this one* and keeps the car that gives the lowest **average wait over all assigned passengers**. Ties are broken by the new passenger's wait, then by car id.
+
+Here is an example from the slides, with cars at floors 5 and 15:
+
+| Request | Nearest-Car | EWT Greedy |
+|---|---|---|
+| P0: `t = 0`, floor 5 → 20 | E0 boards P0 and is busy until floor 20 | same |
+| P1: `t = 1`, floor 6 → 1 | **E0**, 1 floor away → P1 waits **67 s** | **E1**, 9 floors away but free → P1 waits **18 s** |
+
+The simulator sees what distance hides. EWT never looks at future requests, so it could run in a real controller. Industrial controllers work the same way: Mitsubishi DOAS allocates calls by predicted waiting and travel time.
+
+### 4.3 Local Search: fix greedy's regrets
+
+Local Search runs as follows:
+
+1. Start from the complete EWT assignment.
+2. For each request, try moving it to a different car and re-simulate the whole input.
+3. If the total wait drops, keep the change right away (first improvement).
+4. Stop after a full pass with no improvement, or after 50 passes.
+
+EWT has to commit when a request arrives, so it cannot anticipate requests that come later. Local Search can see the whole list and go back on those commitments. In the unit-test example (N = 3, cars at floors 1, 10 and 20), moving one request from E1 to E2 lowers the average wait from **13.0 s to 9.3 s**. EWT could not have made that move, because the two requests that justify it had not arrived yet.
+
+**Guarantee:** the search only accepts improvements, so its result is **never worse than EWT on average waiting time**. The experiment confirms this for all 480 inputs.
+
+### 4.4 Exhaustive Search: the exact reference
+
+Exhaustive search enumerates all `M^N` assignments, simulates each one, and keeps the lowest average wait. Ties go to the lower max wait, then to lexicographic order. There is no pruning and no early exit. The result is the *exact optimum under our operating rules*. It is a reference line, not a controller: it needs the full future and exponential time.
+
+## 5. Experimental Setup
+
+| Item | Setting |
+|---|---|
+| Building | 20 floors · 3 cars starting at floors 1, 10, 20 · 2 s per floor · 5 s per stop · no capacity limit |
+| Request counts | N = 2, 4, 6, 8, 10, 20, 30, 50 |
+| Arrivals | Inter-arrival time drawn uniformly from 0–10 s (integers) |
+| Scenarios | **normal**: origin and destination drawn uniformly. **peak**: each request is lobby → upper floor with 80 % probability, otherwise drawn as in normal |
+| Repetitions | **30 seeds per (scenario, N)**: 480 inputs and 1,920 result rows |
+| Exhaustive | Exact for N ≤ 10 (59,049 candidates). Skipped for N ≥ 20 by a candidate limit set in advance, not by a timeout |
+| Timing | The assignment function only, including its internal simulations. Final scoring and I/O are excluded |
+| Simulator | One shared 1-second-tick simulator for every algorithm |
+| Machine | Apple M3 · 16 GiB · Python 3.12.4 · matplotlib 3.10.3 · run on 2026-11-04 |
+| Verification | 42 unit tests passing (27 A/B + 15 C). All 1,740 valid assignments re-scored, and all 480 inputs regenerated from their seeds and matched ([`verification.json`](results/final_30seeds/verification.json)) |
+
+**Why N ≤ 10 for the exact method?** A pilot run on one seed measured **0.41 s** at N = 8, **4.5 s** at N = 10 and **47 s** at N = 12. Running all 60 N = 12 inputs would cost close to an hour, so we fixed the exact range at N ≤ 10 *before* the main run ([`pilot.csv`](results/final_30seeds/pilot.csv)).
+
+## 6. Results
+
+All numbers are means over 30 seeds. Figures show the mean ± sample SD. Source: [`results_summary.csv`](results/final_30seeds/results_summary.csv).
+
+### 6.1 Average waiting time
+
+| Normal traffic | Peak traffic |
+|---|---|
+| ![normal avg wait](results/final_30seeds/plots/normal_avg_wait.png) | ![peak avg wait](results/final_30seeds/plots/peak_avg_wait.png) |
+
+**N = 10, the largest input where the optimum is known:**
+
+| Algorithm | Normal: avg wait (s) | Normal: gap | Peak: avg wait (s) | Peak: gap |
+|---|---:|---:|---:|---:|
+| Nearest-Car | 24.66 ± 8.10 | 115.4 % | 28.35 ± 11.79 | 279.3 % |
+| EWT Greedy | 15.44 ± 4.02 | 33.6 % | 11.74 ± 3.81 | 53.9 % |
+| Local Search | 14.01 ± 3.47 | 20.4 % | 10.68 ± 3.21 | 39.1 % |
+| Exhaustive | **11.74 ± 2.28** | 0 % | **8.02 ± 2.39** | 0 % |
+
+The gap is the mean of per-input `(avg − optimum) / optimum`. Because it is a mean of ratios, it differs slightly from a ratio of the means.
+
+**N = 50, the largest input; no optimum available:**
+
+| Algorithm | Normal: avg wait (s) | Normal: max wait (s) | Peak: avg wait (s) | Peak: max wait (s) |
+|---|---:|---:|---:|---:|
+| Nearest-Car | 49.04 | 145.23 | 46.04 | 124.97 |
+| EWT Greedy | 25.84 | 95.27 | 16.01 | **48.97** |
+| Local Search | **22.40** | **80.93** | **14.93** | 54.83 |
+
+What the graphs show:
+
+1. **The ordering holds at every N:** Nearest-Car ≫ EWT ≥ Local Search ≥ Exhaustive. The one tie is EWT and Local Search at peak, N = 2. The ranking we can verify against the optimum (N ≤ 10) holds unchanged up to N = 50.
+2. **Nearest-Car degrades the fastest.** Its average wait roughly doubles from N = 10 to N = 50 (24.7 → 49.0 s, normal). EWT grows by about 67 % over the same range (15.4 → 25.8 s).
+
+### 6.2 Optimality gap
+
+| Normal traffic | Peak traffic |
+|---|---|
+| ![normal gap](results/final_30seeds/plots/normal_optimality_gap.png) | ![peak gap](results/final_30seeds/plots/peak_optimality_gap.png) |
+
+Peak traffic hurts Nearest-Car the most. When 80 % of requests start at the lobby, the nearest car is usually the one already busy carrying people upward. Its gap peaks above 400 % at N = 6. EWT models each car's planned stops and stays between 44 % and 68 % for N = 4–10.
+
+### 6.3 Computation time
+
+| Normal traffic (log scale) | Peak traffic (log scale) |
+|---|---|
+| ![normal runtime](results/final_30seeds/plots/normal_runtime_sec.png) | ![peak runtime](results/final_30seeds/plots/peak_runtime_sec.png) |
+
+| Normal traffic | N = 10 | N = 50 |
+|---|---:|---:|
+| Nearest-Car | 0.06 ms | 0.26 ms |
+| EWT Greedy | 1.70 ms | 20.5 ms |
+| Local Search | 3.66 ms | 83.1 ms |
+| Exhaustive | **4,437 ms** | skipped |
+
+Zoomed views of the small-N runtimes: [normal](results/final_30seeds/plots/normal_runtime_small.png) · [peak](results/final_30seeds/plots/peak_runtime_small.png). Max-wait plots: [normal](results/final_30seeds/plots/normal_max_wait.png) · [peak](results/final_30seeds/plots/peak_max_wait.png).
+
+**The measurements match the complexity analysis:**
+
+- **Exhaustive:** going from N = 8 to N = 10 multiplies the runtime by **10.7×** (0.413 → 4.437 s). The candidate count grows by 3² = 9×, and each simulation is slightly longer because it handles two more requests. Exponential growth shows up as a straight line on the log plot.
+- **EWT:** going from N = 10 to N = 50 is 5× the requests and **12×** the time (1.70 → 20.5 ms). That falls between linear (5×) and quadratic (25×), which is consistent with `N·M` simulations whose cost grows with the input length.
+- **Speed ratio:** at N = 10, Exhaustive takes **2,604×** (normal) and **3,210×** (peak) as long as EWT.
+
+## 7. Trade-offs and Discussion
+
+### 7.1 How much of the optimum does a cheap online rule recover?
+
+Take the waiting time that Nearest-Car leaves over the optimum as 100 %. This is the room for improvement. At N = 10, the share of that room each method recovers is:
+
+| | Room to optimum (s) | EWT recovers | Local Search recovers |
+|---|---:|---:|---:|
+| Normal | 24.66 − 11.74 = 12.92 | (24.66 − 15.44) / 12.92 = **71 %** | (24.66 − 14.01) / 12.92 = **82 %** |
+| Peak | 28.35 − 8.02 = 20.33 | (28.35 − 11.74) / 20.33 = **82 %** | (28.35 − 10.68) / 20.33 = **87 %** |
+
+**Deduction:** `N·M` simulations buy most of the achievable improvement. The remaining 18–29 % costs either exponential time (Exhaustive) or knowledge of the future (Local Search and Exhaustive). A real controller cannot have either one. That is why EWT-style predicted-waiting-time dispatch is the practical choice, and it is also what products such as Mitsubishi DOAS describe.
+
+### 7.2 Online vs. offline is a difference in information
+
+Local Search and Exhaustive see the whole request list, while Nearest-Car and EWT do not. So the gap between EWT and Exhaustive is not just "greedy vs. optimal". It is partly the **value of knowing the future**. We report both groups side by side, but **offline methods are not claimed as deployable controllers**. Exhaustive answers the question "how good could any assignment be?" Local Search shows how much of that bound cheap local moves recover once the future is known.
+
+### 7.3 Lower average wait does not guarantee a lower maximum wait
+
+Local Search minimizes *total* wait. Moving one passenger can help several others while making that one passenger wait much longer. At peak traffic with N = 50, Local Search has a lower average wait than EWT (14.93 s vs. 16.01 s) but a **higher** maximum wait (54.83 s vs. 48.97 s). If fairness matters, the objective has to say so, for example with a max-wait penalty or a hard cap.
+
+### 7.4 Summary
+
+| | Wait quality | Speed | Needs future | Deployable? |
+|---|---|---|---|---|
+| Nearest-Car | ✗ worst (+115–279 % gap) | ✓✓ fastest | No | Yes, but blind to workload |
+| **EWT Greedy** | ✓ 71–82 % of the improvement | ✓ milliseconds | No | **Yes: best balance** |
+| Local Search | ✓✓ 82–87 % of the improvement | ✓ milliseconds | Yes | No, but shows what hindsight is worth |
+| Exhaustive | ✓✓✓ optimal | ✗ seconds, ×3 per request | Yes | No: reference line only |
+
+## 8. Limitations and Future Work
+
+**Limitations of this study:**
+
+- The model has 3 cars, 20 floors, integer seconds, no capacity limit, no door or boarding time, and destinations known at call time.
+- The workloads are synthetic. The 80 % peak probability and the 0–10 s inter-arrival range are experimental assumptions, not industry statistics.
+- Optimality means optimal over *assignments under fixed operating rules*. We do not optimize the car routing rules themselves.
+- Each input was timed once on a laptop with other applications running. Standard deviations measure variation across seeds, not repeated-timing error.
+
+**Directions with more time:**
+
+1. **Hall-button mode.** Hide destinations until boarding and measure how much EWT loses.
+2. **Realistic load.** Add capacity limits, door times and boarding times.
+3. **Energy objective.** Add a second goal next to waiting time; the industry is moving this way (Siikonen, 2024).
+4. **Larger buildings.** Use more floors and multiple cars per shaft.
+5. **Branch and Bound.** Push the exact method beyond N ≈ 10 with pruning. The assignment formulation of Ruokokoski et al. (2016) is a natural starting point.
+
+## 9. Repository Structure
 
 ```
 elevator-dispatching/
-├── simulator.py            A  공통 시뮬레이터
+├── simulator.py              A  Shared collective-control simulator (the referee)
 ├── algorithms/
-│   ├── round_robin.py      A  인터페이스 예시 (비교 대상 아님)
-│   ├── nearest_car.py      B
-│   ├── ewt_greedy.py       B
-│   ├── local_search.py     B
-│   └── exhaustive.py       C
-├── experiment/             C  입력 생성, 실행, 그래프
-└── tests/                  B  손계산 테스트
+│   ├── round_robin.py        A  Interface example (not compared)
+│   ├── nearest_car.py        B  Nearest-Car (online)
+│   ├── ewt_greedy.py         B  EWT Greedy (online)
+│   ├── local_search.py       B  Local Search (offline)
+│   └── exhaustive.py         C  Exhaustive Search (offline, exact)
+├── experiment/               C  Input generation, runner, plots, final-report rebuild
+├── tests/                    B  Hand-calculated unit tests for simulator rules and algorithms
+└── results/
+    ├── demo.csv ...             3-seed functional check
+    └── final_30seeds/           Final experiment: CSVs, 480 inputs, 10 plots, environment, verification
 ```
 
-각자 자기 담당 파일만 수정한다. 올리기 전에 최신 버전을 먼저 받는다(`git pull`).
+Role A wrote the simulator, role B wrote the online and local-search algorithms with their tests, and role C wrote the exhaustive search and the experiment pipeline. More detail: [`experiment/README.md`](experiment/README.md) and [`results/final_30seeds/README.md`](results/final_30seeds/README.md).
 
-## 환경
+## 10. Reproducing the Results
 
-Python 3.10 이상. `simulator.py`는 표준 라이브러리만 사용한다.
+You need Python 3.10 or later. The simulator and the algorithms use only the standard library; the plots need matplotlib.
 
-## 시뮬레이터 (A)
+```bash
+python3 -m pip install matplotlib
 
-배정표를 받아 엘리베이터를 움직여 보고, 요청별 대기시간을 돌려주는 채점기다.
-모든 알고리즘은 같은 시뮬레이터로 평가한다.
+# Tests (42 in total)
+python3 -m unittest discover -s tests -v
+python3 -m unittest experiment.test_c -v
 
-### 입력
+# Full 30-seed experiment (writes to a new folder so the committed results stay intact)
+python3 -m experiment.run --n 2 4 6 8 10 20 30 50 \
+  --seeds $(seq 0 29) --max-assignments 59049 \
+  --output results/reproduced_30seeds/results.csv
+python3 -m experiment.plot results/reproduced_30seeds/results.csv \
+  --output-dir results/reproduced_30seeds/plots
+
+# Re-verify the committed final data and rebuild its 10 plots and report (no re-timing)
+python3 -m experiment.report_final
+```
+
+The inputs and waiting times reproduce exactly from the seeds. Computation times depend on the machine.
+
+## 11. Simulator Reference
+
+The simulator takes an assignment, runs the cars second by second, and returns each passenger's wait.
 
 ```python
-config = {"num_floors": 20, "floor_time": 2, "stop_time": 5}   # 20층, 한 층 2초, 정차 5초
+config    = {"num_floors": 20, "floor_time": 2, "stop_time": 5}
 elevators = [{"id": 0, "floor": 1}, {"id": 1, "floor": 10}, {"id": 2, "floor": 20}]
-requests = [                                                     # 도착 시각 순
-    {"id": 0, "time": 0, "origin": 5,  "dest": 9},
-    {"id": 1, "time": 3, "origin": 7,  "dest": 2},
-    {"id": 2, "time": 6, "origin": 15, "dest": 18},
-]
-```
+requests  = [{"id": 0, "time": 0, "origin": 5,  "dest": 9},
+             {"id": 1, "time": 3, "origin": 7,  "dest": 2},
+             {"id": 2, "time": 6, "origin": 15, "dest": 18}]
 
-- 층 번호는 1부터, 엘리베이터·요청 id는 0부터 빈칸 없이 순서대로, 시간은 정수 초.
-- 출발층 = 목적층, 범위 밖 층, 시각 역순, id 어긋남은 오류(`SimulationError`)를 낸다.
-- 배정의 엘리베이터 id는 0..M-1 정수 또는 `None`. `Simulator.assign()`도 같은 기준으로 검사한다.
-
-### 사용법
-
-```python
 from simulator import simulate, state_at, Simulator
 
-# 1) 배정표 채점. assignment[i] = 요청 i를 맡는 엘리베이터 id
 simulate(config, elevators, requests, [0, 1, 2])
 # {'wait_times': {0: 8, 1: 6, 2: 10}, 'avg_wait': 8.0, 'max_wait': 10}
 
-# 2) 일부만 배정: None인 요청은 무시 (EWT가 "지금까지 배정 + 새 요청"을 시뮬레이션할 때)
-simulate(config, elevators, requests, [0, 1, None])
-# {'wait_times': {0: 8, 1: 6}, 'avg_wait': 7.0, 'max_wait': 8}
+simulate(config, elevators, requests, [0, 1, None])        # None = ignore that request (used by EWT)
+simulate(config, elevators, requests, [0, 1, 2], trace=True)["trace"]   # event log
+state_at(config, elevators, requests, [0, 1, 2], 9)        # car states just before t = 9
 
-# 3) 사건 기록 보기 (손계산과 비교할 때)
-for line in simulate(config, elevators, requests, [0, 1, 2], trace=True)["trace"]:
-    print(line)
-# t=   8 E0 5층 P0 탑승 (대기 8초) ...
-
-# 4) 시각 t의 일을 처리하기 직전의 엘리베이터 상태 (Nearest-Car)
-state_at(config, elevators, requests, [0, 1, 2], 9)
-# [{'id': 0, 'floor': 5, 'direction': 'UP', 'status': 'STOPPED', 'load': 1}, ...]
-# 이동 중(MOVING)이면 floor는 마지막으로 떠난 층이다.
-
-# 5) 시간을 흘리며 하나씩 배정 (온라인 알고리즘)
-sim = Simulator(config, elevators, requests)
+sim = Simulator(config, elevators, requests)               # incremental (online) mode
 for i, req in enumerate(requests):
-    sim.advance_to(req["time"])   # 요청 i가 도착하기 직전까지 진행
-    states = sim.state()          # 그 순간 엘리베이터 상태
-    sim.assign(i, 0)              # 요청 i를 고른 엘리베이터에 배정 (예시는 0번)
-sim.run()                         # 끝까지 돌려 simulate와 같은 형식의 결과 반환
+    sim.advance_to(req["time"]); states = sim.state(); sim.assign(i, 0)
+sim.run()
 ```
 
-| 반환값 | 뜻 |
-|---|---|
-| `wait_times` | 요청별 대기시간(초) = 탑승 시각 − 도착 시각 |
-| `avg_wait` | 평균 대기시간 (주 목적) |
-| `max_wait` | 최대 대기시간 (공정성) |
+Input rules:
 
-**종료 조건:** 본 프로젝트는 승객 대기시간을 측정하므로, 배정된 승객이 모두 탑승하면 시뮬레이션을 종료한다.
-대기시간은 탑승 시각으로 정해지므로 결과는 같고, 마지막 하차까지는 계산하지 않는다.
+- Floors are numbered from 1. Car and request ids run from 0 with no gaps. Times are integer seconds.
+- Invalid input raises `SimulationError`. This covers origin = destination, out-of-range floors, unsorted times and mismatched ids.
+- The simulation ends when every assigned passenger has boarded. Wait is defined at boarding, so later drop-offs do not change any metric.
 
-### 알고리즘 형식 (B, C)
-
-모든 알고리즘은 같은 모양의 함수 하나다. 예시는 `algorithms/round_robin.py`.
-
-```python
-def algorithm(config, elevators, requests) -> list[int]:
-    ...   # assignment[i] = 요청 i를 맡는 엘리베이터 id
-```
-
-```bash
-python algorithms/round_robin.py    # 예시 실행
-```
-
-### 운행 규칙
-
-방향 문서 3장의 운행 규칙 1~5와 가정값(약 20층, 엘리베이터 3대·서로 다른 초기 위치,
-한 층 2초, 정차 1회 5초, 정원 제한 없음, 재배정 없음, 1초 단위 시뮬레이션)을 따른다.
-층수와 엘리베이터 대수·초기 위치는 입력으로 받으므로 시뮬레이터 코드에 고정되어 있지 않다.
-
-승객은 자기에게 배정된 엘리베이터만 탄다. 방향 전환은 시간이 들지 않는다.
-방향 문서만으로 정해지지 않아 팀이 합의한 세부 규칙은 다음과 같다 (10/30).
-
-| 번호 | 규칙 |
-|---|---|
-| C1 | 정차 중 같은 층에 같은 방향 승객이 오면 바로 태우고, 정차 시간은 늘리지 않음 |
-| C2 | 엘리베이터가 서 있는 층에서 승객이 오면 대기 0초로 태우고 정차 5초 후 출발 |
-| C3 | 같은 층의 하차와 탑승은 정차 1회로 처리 |
-| C4 | 정차한 층에서 앞쪽 할 일이 없으면 같은 정차 안에서 방향을 바꿔 그 층 반대 방향 승객도 태움 |
-| C5 | 같은 초에 승객 도착과 엘리베이터 도착이 겹치면 승객을 먼저 받음 |
-| C6 | 엘리베이터는 요청이 도착한 시각에 일을 받음 (미리 마중 없음) |
-| C7 | 요청 시 출발층·목적층이 모두 주어지고 EWT는 목적층을 예상 대기시간 계산에 쓸 수 있으나, 탑승 전에는 목적층을 정차할 곳으로 추가하지 않음 |
-| C8 | 층 사이에서는 판단하지 않고 층에 도착할 때만 판단 |
-| C9 | IDLE 상태에서 할 일이 여러 곳이면 같은 층 승객 > 가장 가까운 할 일 > 먼저 온 요청 순으로 출발 방향을 정함 (`_choose_direction`) |
-
-### 옵션
-
-| 쓰는 법 | 뜻 | 기본값 |
+| Option | Meaning | Default |
 |---|---|---|
-| `simulate(..., trace=True)` | 사건 기록을 함께 돌려줌 | `False` |
-| `simulate(..., step="event")` | 일이 없는 초를 건너뛰는 가속 모드. 결과는 1초 단위와 같음 (검증용) | `"tick"` |
-| `config["capacity"]` | 정원 제한 | `None` (제한 없음) |
-| `config["transfer_time"]` | 승객 1명당 승하차 추가 시간(초) | `0` |
+| `trace=True` | Also return the event log | `False` |
+| `step="event"` | Skip idle seconds. Same results as `tick`; for verification only | `"tick"` |
+| `config["capacity"]` | Car capacity | `None` (unlimited) |
+| `config["transfer_time"]` | Extra seconds per boarding or alighting passenger | `0` |
 
-**최종 실험 규칙:** Computation Time을 공정하게 비교하기 위해, 최종 실험에서는 모든 알고리즘이 기본값인 1초 단위(`tick`)를 쓴다.
-알고리즘 코드에서 `step="event"`를 지정하지 않는다. (가속 모드는 약 10% 빨라서 섞어 쓰면 비교가 불공정해진다.)
+All final measurements use `tick`. Mixing in `event` mode, which is about 10 % faster, would make the timing comparison unfair.
 
-## 실험과 결과
+### Operating rules
 
-(C 작성 예정)
+The team agreed on these rules on 10/30, on top of the five collective-control rules in Section 2.
 
-## 생성형 AI 사용
+| # | Rule |
+|---|---|
+| C1 | A same-direction passenger who arrives at a floor during an ongoing stop boards at once, and the stop is not extended. |
+| C2 | A passenger who arrives at an idle car's floor boards with 0 s wait, and the car still stops for 5 s. |
+| C3 | Alighting and boarding on the same floor share one stop. |
+| C4 | If nothing is ahead, the car turns within the same stop and also picks up opposite-direction passengers on that floor. |
+| C5 | If a passenger and a car arrive in the same second, the passenger is processed first. |
+| C6 | A car receives work at the request time; there is no pre-positioning. |
+| C7 | The destination is known at call time and EWT may use it to estimate waits, but it becomes a stop only after boarding. |
+| C8 | Decisions are made only at floors, never between floors. |
+| C9 | An idle car with several tasks picks a direction by: same-floor passenger > nearest task > earliest request. |
 
-`simulator.py`, `algorithms/round_robin.py`와 이 README의 시뮬레이터 부분은 생성형 AI(Claude) 보조로 작성했으며,
-담당자(A)가 검토 중이다.
+## 12. References
+
+**Academic**
+
+- Bolat, B., Altun, O., & Cortés, P. (2013). A particle swarm optimization algorithm for optimal car-call allocation in elevator group control systems. *Applied Soft Computing, 13*(5), 2633–2642.
+- Ruokokoski, M., Sorsa, J., Siikonen, M.-L., & Ehtamo, H. (2016). Assignment formulation for the Elevator Dispatching Problem with destination control and its performance analysis. *European Journal of Operational Research, 252*(2), 397–406.
+- Siikonen, M.-L. (1997). Customer service in an elevator system during up-peak. *Transportation Research Part B, 31*(2), 127–139.
+- Siikonen, M.-L. (2024). Current and future trends in vertical transportation. *European Journal of Operational Research, 319*(2), 361–372.
+- Sorsa, J. (2019). Real-time algorithms for the bilevel double-deck elevator dispatching problem. *EURO Journal on Computational Optimization, 7*(1), 79–122.
+- Tyni, T., & Ylinen, J. (2006). Evolutionary bi-objective optimisation in the elevator car routing problem. *European Journal of Operational Research, 169*(3), 960–977.
+
+**Industry**
+
+- Otis Worldwide. Official website (about 2.5 billion people moved per day). Otis Compass 360 destination management (product document).
+- Schindler Group (2024). *Annual Report 2024* (more than 2 billion people per day). Schindler PORT destination control (brochure).
+- KONE. KONE Destination (product page).
+- Mitsubishi Electric. AI-2200C control system with destination dispatch (DOAS catalog).
+- Hyundai Elevator. H.SOLUTION (catalog).
