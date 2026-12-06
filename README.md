@@ -5,14 +5,14 @@
 > **▶ Presentation video:** **[Watch on YouTube](https://www.youtube.com/watch?v=2ujhzcLB1ms)**
 > **Slides:** `Algorithms_B2_Elevator Dispatching` (final presentation), **Final data:** [`results/final_30seeds/`](results/final_30seeds/)
 
-In a building with several elevators, the controller makes the same decision every few seconds: *a new passenger just pressed a button. Which car should take them?* This repository compares four answers to that question. All four are scored by one simulator, and we measure what each one costs in waiting time and in computation time.
+We compare four algorithms for assigning passenger requests to elevators: Nearest-Car, EWT Greedy, Local Search and Exhaustive Search. Each algorithm uses the same simulator and inputs. We measure average waiting time, maximum waiting time and computation time to examine the trade-off between assignment quality and computational cost.
 
-**TL;DR**
+**Main results**
 
 - **Exhaustive search** finds the exact optimum over assignments under our fixed simulator rules, but it simulates all `3^N` assignments. At N = 10 that takes **4.44 s per input**, and each additional request triples the number of candidates.
 - **EWT Greedy** is online: it only sees requests that have already arrived. At N = 10 it runs in **1.70 ms**, about **2,600× faster**, and it closes **71 %** (normal traffic) to **82 %** (peak traffic) of the waiting-time gap between Nearest-Car and the optimum.
 - **Local Search** starts from the EWT answer and improves it. Across all 480 inputs it **never did worse than EWT on average waiting time**. Its *maximum* waiting time can be higher: at peak traffic with N = 50 it was 54.8 s, against 48.97 s for EWT.
-- **Nearest-Car** is the textbook rule. It is the fastest, but it leaves the most waiting on the table: **+115 %** (normal) and **+279 %** (peak) above the optimum at N = 10.
+- **Nearest-Car** is the fastest method in our runs. It has the highest mean waiting time, **+115 %** (normal) and **+279 %** (peak) above the optimum at N = 10.
 
 ---
 
@@ -35,19 +35,19 @@ In a building with several elevators, the controller makes the same decision eve
 
 ## 1. Why This Problem Matters
 
-Elevators are the most heavily used form of transport most people never think about.
+Elevator dispatch determines which car responds to each passenger request. Distance alone is a simple selection rule, but a nearby car may already have passengers and several stops to serve.
 
 | Figure | Source |
 |---|---|
 | Otis reports moving about **2.5 billion people per day**. | [Otis Worldwide, official company page](https://www.otis.com/en/company/) |
 | Schindler reports that its elevators, escalators and moving walks transport **more than 2 billion people per day**. | [Schindler Group, *Annual Report 2024*, Group Review, p. 8](https://group.schindler.com/content/dam/website/group/docs/investors/2024/2024-schindler-fy-group-review-en.pdf/_jcr_content/renditions/original./2024-schindler-fy-group-review-en.pdf#page=10) |
 
-The morning up-peak, when everyone arrives in the lobby at once, is the classic stress case for an elevator system. Waiting time has long been treated as the core service metric for elevator group control (Siikonen, 1997).
+Morning up-peak traffic concentrates demand at the lobby. Waiting time is one of the passenger service measures studied in elevator systems (Siikonen, 1997). Research also considers the trade-off between waiting time and energy use (Tyni & Ylinen, 2006); our experiment focuses on waiting time and computation time.
 
 In **destination control**, passengers enter their destination floor *before* boarding, and the controller assigns them a specific car. Examples include Otis Compass 360, Schindler PORT, KONE Destination, Mitsubishi DOAS and Hyundai H.SOLUTION (official sources in [Section 12](#12-references)). Our simplified model uses destination information and makes two explicit assumptions:
 
 - When a call arrives, both its origin and its destination are known.
-- Once a car is assigned, the assignment is final in our experiment. This models a passenger being told which car to take; it is a study assumption, not a claim that every destination-control product forbids reassignment.
+- Once a car is assigned, the assignment is final in our experiment. We use this assumption to model a passenger receiving a car assignment; commercial reassignment policies are outside the scope of this study.
 
 ## 2. Problem Definition
 
@@ -69,20 +69,20 @@ Cars follow **collective control** rules:
 4. A car with no work goes idle, then starts toward new work.
 5. A passenger boards only at or after their request time.
 
-The rules above leave some edge cases undefined. The team agreed on nine additional rules, C1–C9; [Section 11](#operating-rules) lists them. **Every rule is covered by a hand-calculated unit test**, so all four algorithms are scored by the same verified referee.
+The team defined nine additional rules, C1–C9, to resolve timing and direction decisions; [Section 11](#operating-rules) lists them. Each rule has a hand-calculated test case. All four algorithms are evaluated with the same tested simulator.
 
 ## 3. Why It Is Hard
 
-- **The search space is exponential.** With `M` cars and `N` requests there are `M^N` possible assignments, and each one has to be *simulated* to get its waiting time. Waits interact: one extra stop delays everyone already on the car.
+- **The search space is exponential.** With `M` cars and `N` requests there are `M^N` possible assignments. Our exhaustive method simulates each assignment to calculate waiting times. Existing stops affect when a car can pick up later passengers.
 
   | N | 4 | 10 | 14 | 20 |
   |---|---:|---:|---:|---:|
   | 3^N | 81 | 59,049 | 4,782,969 | 3,486,784,401 |
 
-- **Related allocation problems are computationally hard.** Bolat et al. (2013) discuss NP-hard car-call allocation in elevator group control. This motivates our comparison, but we do not prove that our particular simplified simulator model is NP-hard. An exponential enumeration algorithm alone is not such a proof.
+- **Related allocation problems are computationally hard.** Bolat et al. (2013) discuss NP-hard car-call allocation in elevator group control. We use this as background; we do not establish NP-hardness for our simplified model. Here, `M^N` describes the work of enumeration.
 - **Online decisions need a short response time.** Real-time dispatching research considers the time available for choosing a car (Sorsa, 2019). Our online methods commit when each request arrives, using only the requests received so far.
 
-These three properties frame the whole project. An exact method gives us a reference line, and the practical question is how close a fast, online method can get to it.
+We use Exhaustive Search as an exact assignment benchmark for small inputs and compare the other methods' waiting times and computation costs against it.
 
 ## 4. Solutions
 
@@ -101,20 +101,20 @@ def algorithm(config, elevators, requests) -> list[int]:   # assignment[i] = car
 
 *Online* means the algorithm sees only the requests received so far. *Offline* means it sees the full request list, including the future.
 
-**Complexity convention (presentation slides 8–10):** Nearest-Car performs `O(NM)` distance-comparison work while advancing one simulator incrementally to successive request times. That comparison count does not include simulator execution cost. For EWT, treating one simulation of up to `N` requests as `O(N)` gives the simplified `O(N²M)` estimate used in the presentation. Actual tick-simulator cost also depends on the simulated time horizon and state processing.
+**Complexity assumptions:** Nearest-Car performs `O(NM)` distance-comparison work in addition to advancing the simulator to each request time. For EWT, treating a simulation of up to `N` requests as `O(N)` gives the simplified `O(N²M)` estimate used in the presentation. Actual tick-simulator cost also depends on the simulated time horizon and state processing.
 
 For a fixed assignment, changing one request's car defines `N(M−1)` neighbors. Local Search accepts improvements immediately, so its current assignment can change during a pass. That static neighborhood size is therefore not an exact count of simulations performed in a pass; the implementation evaluates at most `N×M` trial assignments per pass, in addition to initialization.
 
-### 4.1 Nearest-Car: the traditional baseline
+### 4.1 Nearest-Car: the distance baseline
 
 Nearest-Car runs as follows:
 
 1. When a call arrives, ask the simulator where each car is. A moving car counts as being at the last floor it left.
 2. Send the car with the smallest `|car floor − call floor|`. Ties go to the lower id.
 
-**Blind spot:** distance says nothing about *direction* or *workload*. A car one floor away that is heading up to floor 20 with passengers will look ideal, even though it may take a minute to come back.
+The distance comparison does not account for direction or existing stops. A car one floor away may still take longer to reach the caller than a more distant idle car.
 
-### 4.2 EWT Greedy: simulate before you decide
+### 4.2 EWT Greedy: evaluating candidate assignments
 
 EWT stands for Estimated Waiting Time. When a new request arrives, the algorithm tries each car `k = 0 … M−1`. For each candidate it simulates *the requests seen so far plus this one* and keeps the car that gives the lowest **average wait over all assigned passengers**. Ties are broken by the new passenger's wait, then by car id.
 
@@ -125,24 +125,24 @@ Here is an example from the slides, with cars at floors 5 and 15:
 | P0: `t = 0`, floor 5 → 20 | E0 boards P0 and is busy until floor 20 | same |
 | P1: `t = 1`, floor 6 → 1 | **E0**, 1 floor away → P1 waits **67 s** | **E1**, 9 floors away but free → P1 waits **18 s** |
 
-The simulator sees what distance hides. EWT uses only information available at request time and ran quickly in our test environment. As the presentation distinguishes, [Mitsubishi DOAS](https://mitsubishielevator.com/products/elevators/machine-room-less) also uses predicted waiting and travel time to inform car allocation. The shared idea is predicted service, not an identical algorithm: the product description also considers current car occupancy and energy consumption. We have not validated our implementation for deployment in a real building.
+The simulation accounts for direction and existing stops. EWT uses only requests that have arrived, with destinations known at call time under our model. [Mitsubishi DOAS](https://mitsubishielevator.com/products/elevators/machine-room-less) also uses predicted waiting and travel time in car allocation, and its product description includes car occupancy and energy consumption. This is a comparison of the information used for dispatch, not a claim that the product implements our EWT algorithm.
 
-### 4.3 Local Search: fix greedy's regrets
+### 4.3 Local Search: improving the EWT assignment
 
 Local Search runs as follows:
 
 1. Start from the complete EWT assignment.
 2. For each request, try moving it to a different car and re-simulate the whole input.
-3. If the total wait drops, keep the change right away (first improvement).
+3. If total waiting time drops, accept the change immediately and continue from the updated assignment.
 4. Stop after a full pass with no improvement, or after 50 passes.
 
-EWT has to commit when a request arrives, so it cannot anticipate requests that come later. Local Search can see the whole list and go back on those commitments. In the unit-test example (N = 3, cars at floors 1, 10 and 20), moving one request from E1 to E2 lowers the average wait from **13.0 s to 9.3 s**. EWT could not have made that move, because the two requests that justify it had not arrived yet.
+Local Search uses the full request list and revises the EWT assignment before the simulation is executed. In the unit-test example (N = 3, cars at floors 1, 10 and 20), moving one request from E1 to E2 lowers the average wait from **13.0 s to 9.3 s**. The later requests were not available when EWT made its initial decision. This offline revision is separate from reassigning passengers during operation.
 
 **Guarantee:** the search only accepts improvements, so its result is **never worse than EWT on average waiting time**. The experiment confirms this for all 480 inputs.
 
-### 4.4 Exhaustive Search: the exact reference
+### 4.4 Exhaustive Search: the exact benchmark
 
-Exhaustive search enumerates all `M^N` assignments, simulates each one, and keeps the lowest average wait. Ties go to the lower max wait, then to lexicographic order. There is no pruning and no early exit. The result is the *exact optimum under our operating rules*. It is a reference line, not a controller: it needs the full future and exponential time.
+Exhaustive Search enumerates all `M^N` assignments, simulates each one, and keeps the lowest average wait. Ties go to the lower max wait, then to lexicographic order. There is no pruning or early exit. The result is the exact optimum over assignments under our fixed operating rules. It requires the full request list and is used as an offline benchmark.
 
 ## 5. Experimental Setup
 
@@ -190,9 +190,9 @@ The gap is the mean of per-input `(avg − optimum) / optimum`. Because it is a 
 | EWT Greedy | 25.84 | 95.27 | 16.01 | **48.97** |
 | Local Search | **22.40** | **80.93** | **14.93** | 54.83 |
 
-What the graphs show:
+The graphs show two main results:
 
-1. **Compare only the algorithms run at each size.** For N = 2, 4, 6, 8 and 10, the scenario means satisfy Nearest-Car > EWT ≥ Local Search ≥ Exhaustive in average waiting time. For N = 20, 30 and 50, Exhaustive was skipped; among the three measured methods, Local Search has the lowest mean, followed by EWT and Nearest-Car. EWT and Local Search have equal scenario means at peak, N = 2. These are rankings of means over seeds, not a claim that every input has the same ordering.
+1. **Ranking by mean waiting time.** At N = 2, 4, 6, 8 and 10, the scenario means follow Nearest-Car > EWT ≥ Local Search ≥ Exhaustive. At N = 20, 30 and 50, we measured only three methods: Local Search has the lowest mean, followed by EWT and Nearest-Car. EWT and Local Search tie at peak, N = 2. Individual inputs can have different rankings.
 2. **Nearest-Car degrades the fastest.** Its average wait roughly doubles from N = 10 to N = 50 (24.7 → 49.0 s, normal). EWT grows by about 67 % over the same range (15.4 → 25.8 s).
 
 ### 6.2 Optimality gap
@@ -218,43 +218,45 @@ The peak scenario has a larger gap for Nearest-Car than normal traffic. Each pea
 
 Zoomed views of the small-N runtimes: [normal](results/final_30seeds/plots/normal_runtime_small.png), [peak](results/final_30seeds/plots/peak_runtime_small.png). Max-wait plots: [normal](results/final_30seeds/plots/normal_max_wait.png), [peak](results/final_30seeds/plots/peak_max_wait.png).
 
-**The measurements match the complexity analysis:**
+**Runtime growth in the measured range:**
 
-- **Exhaustive:** going from N = 8 to N = 10 multiplies the runtime by **10.7×** (0.413 → 4.437 s). The candidate count grows by 3² = 9×, and each simulation is slightly longer because it handles two more requests. Exponential growth shows up as a straight line on the log plot.
+- **Exhaustive:** going from N = 8 to N = 10 multiplies the runtime by **10.7×** (0.413 → 4.437 s). The candidate count grows by 3² = 9×, and each simulation also handles a larger input. The runtime increase is consistent with enumeration plus the cost of simulation.
 - **EWT:** going from N = 10 to N = 50 is 5× the requests and **12×** the time (1.70 → 20.5 ms). That falls between linear (5×) and quadratic (25×), which is consistent with `N×M` simulations whose cost grows with the input length.
 - **Speed ratio:** at N = 10, Exhaustive takes **2,604×** (normal) and **3,210×** (peak) as long as EWT.
 
 ## 7. Trade-offs and Discussion
 
-### 7.1 How much of the optimum does a cheap online rule recover?
+### 7.1 Waiting-time improvement relative to Nearest-Car
 
-Take the waiting time that Nearest-Car leaves over the optimum as 100 %. This is the room for improvement. At N = 10, the share of that room each method recovers is:
+At N = 10, we calculate how much of the difference between Nearest-Car's mean wait and the exact optimum each method removes:
 
 | | Room to optimum (s) | EWT recovers | Local Search recovers |
 |---|---:|---:|---:|
 | Normal | 24.66 − 11.74 = 12.92 | (24.66 − 15.44) / 12.92 = **71 %** | (24.66 − 14.01) / 12.92 = **82 %** |
 | Peak | 28.35 − 8.02 = 20.33 | (28.35 − 11.74) / 20.33 = **82 %** | (28.35 − 10.68) / 20.33 = **87 %** |
 
-**Interpretation within this comparison:** at N = 10, EWT's `N×M` simulations recover most of the difference between Nearest-Car and the exact assignment baseline. The two offline methods recover more, using the full request list; Exhaustive additionally evaluates every assignment. This is an observed trade-off among our four methods, not proof that further improvement requires future information or exponential time. Other online heuristics or limited-search methods could improve on EWT and would need a separate comparison.
+EWT removes most of this difference using `N×M` simulations. Local Search improves the result further using the full request list, while Exhaustive evaluates all assignments. These results compare our four implementations; they do not establish a limit on what other online algorithms could achieve.
 
-The recovery percentages above use differences between scenario means. They are an additional analysis of the same final CSV, not the mean per-input optimality gaps reported in Section 6.1 and presentation slide 15. The industry connection on slide 18 is narrower: both our EWT and Mitsubishi DOAS use predicted waiting time to inform dispatch decisions.
+These percentages use differences between scenario means from the final CSV. Section 6.1 instead reports mean per-input optimality gaps, so the two percentages have different denominators.
 
 ### 7.2 Online vs. offline is a difference in information
 
-Local Search and Exhaustive see the whole request list, while Nearest-Car and EWT do not. So the gap between EWT and Exhaustive is not just "greedy vs. optimal". It is partly the **value of knowing the future**. We report both groups side by side, but **offline methods are not claimed as deployable controllers**. Exhaustive answers the question "how good could any assignment be?" Local Search shows how much of that bound cheap local moves recover once the future is known.
+Nearest-Car and EWT make decisions as requests arrive. Local Search and Exhaustive use the complete list. Their performance differences therefore reflect both the algorithms and the information available to them. This experiment does not isolate the benefit of future information from the benefit of additional search.
 
 ### 7.3 Lower average wait does not guarantee a lower maximum wait
 
-Local Search minimizes *total* wait. Moving one passenger can help several others while making that one passenger wait much longer. At peak traffic with N = 50, Local Search has a lower average wait than EWT (14.93 s vs. 16.01 s) but a **higher** maximum wait (54.83 s vs. 48.97 s). If fairness matters, the objective has to say so, for example with a max-wait penalty or a hard cap.
+Local Search minimizes total waiting time. A change can reduce several passengers' waits while increasing another passenger's wait. At peak traffic with N = 50, Local Search has a lower average wait than EWT (14.93 s vs. 16.01 s) but a higher maximum wait (54.83 s vs. 48.97 s). A max-wait penalty or upper limit could address this trade-off in a future experiment.
 
 ### 7.4 Summary
 
 | | Wait quality at N = 10 | Measured speed | Needs future | Role in this study |
 |---|---|---|---|---|
 | Nearest-Car | Largest mean gap (+115–279 %) | Fastest | No | Online distance baseline |
-| **EWT Greedy** | Recovers 71–82 % of the room to optimum | Milliseconds in our runs | No | Online predicted-wait baseline; real-building deployment not evaluated |
+| **EWT Greedy** | Recovers 71–82 % of the room to optimum | Milliseconds in our runs | No | Online predicted-wait baseline |
 | Local Search | Recovers 82–87 % of the room to optimum | Milliseconds in our runs | Yes | Offline improvement benchmark |
 | Exhaustive | Exact optimum under our fixed rules | Seconds at N = 10; candidates triple per added request | Yes | Offline exact benchmark, measured through N = 10 in the main comparison |
+
+We evaluated computation time on the study workloads; deployment in a real building was not tested.
 
 ## 8. Limitations and Future Work
 
@@ -265,19 +267,19 @@ Local Search minimizes *total* wait. Moving one passenger can help several other
 - Optimality means optimal over *assignments under fixed operating rules*. We do not optimize the car routing rules themselves.
 - Each input was timed once on a laptop with other applications running. Standard deviations measure variation across seeds, not repeated-timing error.
 
-**Directions with more time:**
+**Future work:**
 
-1. **Hall-button mode.** Hide destinations until boarding and measure how much EWT loses.
+1. **Hall-button mode.** Hide destinations until boarding and measure the effect on EWT.
 2. **Realistic load.** Compare capacity-limited runs and extend the fixed 5 s stop model with explicit door and passenger-dependent boarding/alighting times. The simulator's capacity and extra-transfer-time options were not enabled in the final comparison.
-3. **Energy objective.** Add a second goal next to waiting time; the industry is moving this way (Siikonen, 2024).
+3. **Energy objective.** Evaluate energy alongside waiting time, following the multi-objective research discussed by Tyni & Ylinen (2006) and Siikonen (2024).
 4. **Larger buildings.** Use more floors and multiple cars per shaft.
-5. **Branch and Bound.** Push the exact method beyond N ≈ 10 with pruning. The assignment formulation of Ruokokoski et al. (2016) is a natural starting point.
+5. **Branch and Bound.** Investigate pruning to extend exact search beyond N ≈ 10. Ruokokoski et al. (2016) provide a related assignment formulation; a valid lower bound would need to be developed for our simulator rules.
 
 ## 9. Repository Structure
 
 ```
 elevator-dispatching/
-├── simulator.py              A  Shared collective-control simulator (the referee)
+├── simulator.py              A  Shared collective-control simulator
 ├── algorithms/
 │   ├── round_robin.py        A  Interface example (not compared)
 │   ├── nearest_car.py        B  Nearest-Car (online)
@@ -378,12 +380,12 @@ The team agreed on these rules on 10/30, on top of the five collective-control r
 
 **Academic**
 
-- Bolat, B., Altun, O., & Cortés, P. (2013). A particle swarm optimization algorithm for optimal car-call allocation in elevator group control systems. *Applied Soft Computing, 13*(5), 2633–2642.
-- Ruokokoski, M., Sorsa, J., Siikonen, M.-L., & Ehtamo, H. (2016). Assignment formulation for the Elevator Dispatching Problem with destination control and its performance analysis. *European Journal of Operational Research, 252*(2), 397–406.
-- Siikonen, M.-L. (1997). Customer service in an elevator system during up-peak. *Transportation Research Part B, 31*(2), 127–139.
-- Siikonen, M.-L. (2024). Current and future trends in vertical transportation. *European Journal of Operational Research, 319*(2), 361–372.
-- Sorsa, J. (2019). Real-time algorithms for the bilevel double-deck elevator dispatching problem. *EURO Journal on Computational Optimization, 7*(1), 79–122.
-- Tyni, T., & Ylinen, J. (2006). Evolutionary bi-objective optimisation in the elevator car routing problem. *European Journal of Operational Research, 169*(3), 960–977.
+- Bolat, B., Altun, O., & Cortés, P. (2013). [A particle swarm optimization algorithm for optimal car-call allocation in elevator group control systems](https://doi.org/10.1016/j.asoc.2012.11.023). *Applied Soft Computing, 13*(5), 2633–2642.
+- Ruokokoski, M., Sorsa, J., Siikonen, M.-L., & Ehtamo, H. (2016). [Assignment formulation for the Elevator Dispatching Problem with destination control and its performance analysis](https://doi.org/10.1016/j.ejor.2016.01.019). *European Journal of Operational Research, 252*(2), 397–406.
+- Siikonen, M.-L. (1997). [Customer service in an elevator system during up-peak](https://doi.org/10.1016/S0191-2615%2896%2900010-0). *Transportation Research Part B, 31*(2), 127–139.
+- Siikonen, M.-L. (2024). [Current and future trends in vertical transportation](https://doi.org/10.1016/j.ejor.2024.05.016). *European Journal of Operational Research, 319*(2), 361–372.
+- Sorsa, J. (2019). [Real-time algorithms for the bilevel double-deck elevator dispatching problem](https://doi.org/10.1007/s13675-018-0108-8). *EURO Journal on Computational Optimization, 7*(1), 79–122.
+- Tyni, T., & Ylinen, J. (2006). [Evolutionary bi-objective optimisation in the elevator car routing problem](https://doi.org/10.1016/j.ejor.2004.08.027). *European Journal of Operational Research, 169*(3), 960–977.
 
 **Industry**
 
